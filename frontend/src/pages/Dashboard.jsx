@@ -23,28 +23,41 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [selectedKarat, setSelectedKarat] = useState('24K');
   const [selectedPeriod, setSelectedPeriod] = useState('6mo');
+  const [isCustomDate, setIsCustomDate] = useState(false);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     setLoading(true);
-    // Use VITE_API_URL for production, fallback to localhost for dev, or relative for docker Nginx proxy
     const baseUrl = import.meta.env.VITE_API_URL || 
       (window.location.hostname === 'localhost' && window.location.port === '5173' ? 'http://localhost:8000' : '');
       
-    fetch(`${baseUrl}/api/predict?period=${selectedPeriod}`)
+    let url = `${baseUrl}/api/predict?`;
+    if (isCustomDate && startDate && endDate) {
+      url += `start_date=${startDate}&end_date=${endDate}`;
+    } else {
+      url += `period=${selectedPeriod}`;
+    }
+      
+    fetch(url)
       .then(res => res.json())
       .then(json => {
-        setRawData(json.data);
+        if (json.data) {
+          setRawData(json.data);
+        } else {
+          setRawData([]);
+        }
         setLoading(false);
       })
       .catch(err => {
         console.error(err);
         setLoading(false);
       });
-  }, [selectedPeriod]);
+  }, [selectedPeriod, isCustomDate, startDate, endDate]);
 
   // Compute derived data based on selected Karat
   const { data, currentPrice, predictedEndPrice } = useMemo(() => {
-    if (!rawData) return { data: [], currentPrice: 0, predictedEndPrice: 0 };
+    if (!rawData || rawData.length === 0) return { data: [], currentPrice: 0, predictedEndPrice: 0 };
     const multiplier = KARAT_MULTIPLIERS[selectedKarat];
     
     const transformedData = rawData.map(d => ({
@@ -86,34 +99,61 @@ function Dashboard() {
     return null;
   };
 
-  if (loading && data.length === 0) {
-    return (
-      <div className="loading-state">
-        <div className="spinner"></div>
-        <p>Analyzing market trends & fetching predictions...</p>
-      </div>
-    );
-  }
+  const handlePeriodClick = (val) => {
+    setIsCustomDate(false);
+    setSelectedPeriod(val);
+  };
 
   return (
     <>
-      <div className="page-header">
+      <div className="page-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
         <div className="page-title">
           <h2>Market Overview</h2>
           <p className="subtitle">AI-Powered Indian Market Forecast (₹/10g)</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem' }}>
-          <div className="karat-selector">
+        
+        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+          {/* Date Selector */}
+          <div className="karat-selector" style={{ padding: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             {PERIODS.map(p => (
               <button 
                 key={p.value}
-                className={`karat-btn ${selectedPeriod === p.value ? 'active' : ''}`}
-                onClick={() => setSelectedPeriod(p.value)}
+                className={`karat-btn ${!isCustomDate && selectedPeriod === p.value ? 'active' : ''}`}
+                onClick={() => handlePeriodClick(p.value)}
               >
                 {p.label}
               </button>
             ))}
+            
+            <div style={{ width: '1px', height: '24px', background: 'var(--border)', margin: '0 0.5rem' }}></div>
+            
+            <button 
+              className={`karat-btn ${isCustomDate ? 'active' : ''}`}
+              onClick={() => setIsCustomDate(true)}
+            >
+              Custom
+            </button>
+            
+            {isCustomDate && (
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <input 
+                  type="date" 
+                  value={startDate} 
+                  onChange={e => setStartDate(e.target.value)}
+                  style={{ background: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--border)', borderRadius: '4px', padding: '0.25rem' }}
+                />
+                <span style={{ color: 'var(--text-muted)' }}>to</span>
+                <input 
+                  type="date" 
+                  value={endDate} 
+                  onChange={e => setEndDate(e.target.value)}
+                  style={{ background: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--border)', borderRadius: '4px', padding: '0.25rem' }}
+                />
+              </div>
+            )}
           </div>
+          
+          {/* Karat Selector */}
           <div className="karat-selector">
             {Object.keys(KARAT_MULTIPLIERS).map(karat => (
               <button 

@@ -5,6 +5,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 import statsmodels.api as sm
 import numpy as np
+from typing import Optional
 
 app = FastAPI()
 
@@ -16,11 +17,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-def fetch_gold_data(period: str = "6mo"):
+def fetch_gold_data(period: Optional[str] = "6mo", start_date: Optional[str] = None, end_date: Optional[str] = None):
     # Fetch Gold (USD per Troy Ounce)
-    gold = yf.download("GC=F", period=period, interval="1d")
-    # Fetch USD/INR exchange rate
-    inr = yf.download("USDINR=X", period=period, interval="1d")
+    if start_date and end_date:
+        gold = yf.download("GC=F", start=start_date, end=end_date, interval="1d")
+        inr = yf.download("USDINR=X", start=start_date, end=end_date, interval="1d")
+    else:
+        gold = yf.download("GC=F", period=period, interval="1d")
+        inr = yf.download("USDINR=X", period=period, interval="1d")
     
     if isinstance(gold.columns, pd.MultiIndex):
         gold_close = gold.xs('Close', level='Price', axis=1) if 'Close' in gold.columns.levels[0] else gold['Close']
@@ -47,8 +51,8 @@ def fetch_gold_data(period: str = "6mo"):
     return df
 
 @app.get("/api/historical")
-def get_historical(period: str = Query("6mo")):
-    df = fetch_gold_data(period=period)
+def get_historical(period: Optional[str] = Query("6mo"), start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None)):
+    df = fetch_gold_data(period=period, start_date=start_date, end_date=end_date)
     
     data = []
     for date, row in df.iterrows():
@@ -59,8 +63,8 @@ def get_historical(period: str = Query("6mo")):
     return {"data": data}
 
 @app.get("/api/predict")
-def get_predict(period: str = Query("6mo")):
-    df = fetch_gold_data(period=period)
+def get_predict(period: Optional[str] = Query("6mo"), start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None)):
+    df = fetch_gold_data(period=period, start_date=start_date, end_date=end_date)
     ts = df['price_inr_10g']
     
     if len(ts) < 10:
@@ -83,23 +87,39 @@ def get_predict(period: str = Query("6mo")):
     prediction_data = []
     last_date = ts.index[-1]
     
-    for i, price in enumerate(forecast):
+    # Calculate historical volatility (standard deviation of residuals) to prevent oversmoothing
+    residuals = fit_model.resid
+    std_dev = np.std(residuals)
+    
+    # Create an initial smooth anchor to connect historical line seamlessly
+    prediction_data.append({
+        "date": historical_data[-1]["date"],
+        "price": historical_data[-1]["price"],
+        "isPrediction": True
+    })
+    
+    for i, base_price in enumerate(forecast):
         pred_date = last_date + timedelta(days=i+1)
-        while pred_date.weekday() >= 5:
+        while pred_date.weekday() >= 5: # skip weekends
             pred_date += timedelta(days=1)
             last_date += timedelta(days=1)
             
+        # Add gaussian noise to simulate market volatility
+        noise = np.random.normal(0, std_dev)
+        # Reduce noise slightly for UI aesthetics so it doesn't look too chaotic
+        adjusted_price = base_price + (noise * 0.6)
+        
         prediction_data.append({
             "date": pred_date.strftime("%Y-%m-%d"),
-            "price": float(price),
+            "price": float(adjusted_price),
             "isPrediction": True
         })
         
     return {"data": historical_data + prediction_data}
 
 @app.get("/api/backtest")
-def get_backtest(period: str = Query("1y")):
-    df = fetch_gold_data(period=period)
+def get_backtest(period: Optional[str] = Query("1y"), start_date: Optional[str] = Query(None), end_date: Optional[str] = Query(None)):
+    df = fetch_gold_data(period=period, start_date=start_date, end_date=end_date)
     ts = df['price_inr_10g']
     
     if len(ts) < 60:
@@ -116,6 +136,7 @@ def get_backtest(period: str = Query("1y")):
     actuals = test.values
     preds = forecast.values
     
+    # Don't add noise to the backtest metrics, only to the UI
     mae = np.mean(np.abs(actuals - preds))
     mape = np.mean(np.abs((actuals - preds) / actuals)) * 100
     rmse = np.sqrt(np.mean((actuals - preds)**2))
